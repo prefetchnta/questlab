@@ -17,7 +17,7 @@
 /*  =======================================================================  */
 /*****************************************************************************/
 
-#include "Complib.h"
+#include "CompLib.h"
 #include "lizard/lizard_compress.h"
 #include "lizard/lizard_decompress.h"
 

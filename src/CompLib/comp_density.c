@@ -17,7 +17,7 @@
 /*  =======================================================================  */
 /*****************************************************************************/
 
-#include "Complib.h"
+#include "CompLib.h"
 #include "density/density_api.h"
 
 /*
@@ -39,7 +39,7 @@ compr_density (
     leng_t  request = (leng_t)density_compress_safe_size(srclen);
 
     /* 目前狮子有问题 */
-    if (type == 3)
+    if (type < 1 || type >= 3)
         return (0);
 
     if (dst == NULL)

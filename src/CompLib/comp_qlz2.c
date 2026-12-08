@@ -17,7 +17,7 @@
 /*  =======================================================================  */
 /*****************************************************************************/
 
-#include "Complib.h"
+#include "CompLib.h"
 
 #define qlz_compress            qlz_compress_2
 #define qlz_decompress          qlz_decompress_2
