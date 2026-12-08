@@ -1,6 +1,6 @@
 
+#include "fmtint.h"
 #include "xCrHackSet.h"
-#include "fmtz/fmtint.h"
 #include "../QstLibs/QstLibs.h"
 
 /* 不支持多线程同时操作 */
