@@ -3,6 +3,7 @@
     "tryRotate": 1,
     "tryInvert": 1,
     "tryDownscale": 1,
+    "tryDenoise": 0,
     "isPure": 0,
     "validateOptionalChecksum": 0,
     "returnErrors": 0,

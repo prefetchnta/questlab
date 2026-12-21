@@ -800,6 +800,7 @@ quest64_zxi_grpcode_load_options (
         CJSON_BOOL(tryRotate, TRUE);
         CJSON_BOOL(tryInvert, TRUE);
         CJSON_BOOL(tryDownscale, TRUE);
+        CJSON_BOOL(tryDenoise, FALSE);
         CJSON_BOOL(isPure, FALSE);
         CJSON_BOOL(validateOptionalChecksum, FALSE);
         CJSON_BOOL(returnErrors, FALSE);
