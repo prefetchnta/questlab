@@ -10,7 +10,7 @@
 #include "BitMatrixCursor.h"
 #include "ReaderOptions.h"
 #include "DecoderResult.h"
-#include "LogMatrix.h"
+#include "Log.h"
 #include "PDF417.h"
 #include "PDFCodewordDecoder.h"
 #include "PDFScanningDecoder.h"
@@ -172,7 +172,7 @@ using PatternRAP = std::array<uint16_t, 6>;
 
 static int ReadRAP(BitMatrixModuleCursorF& cur, RAP type)
 {
-	log(cur.p, 2);
+	log(cur.p, LOG_G);
 	auto pattern = cur.readPatternFromBlack<PatternRAP>(cur.ms * 1, cur.ms * (10 + MS_THR), cur.ms * (10 - MS_THR));
 #ifdef USE_E2E_PATTERNS
 	int res = RAPIndex(ToInt(NormalizedE2EPattern<6, 10, 5>(pattern)), type);
@@ -188,7 +188,7 @@ static int ReadRAP(BitMatrixModuleCursorF& cur, RAP type)
 				res = 0;
 		}
 	}
-	log(cur.p, res ? -1 : 1);
+	log(cur.p, res ? LOG_I : LOG_GR);
 	return res;
 }
 
@@ -276,9 +276,10 @@ static Clusters FindCandidates(const BitMatrix& image, bool tryHarder, bool reve
 	if (height < 4 || width < 27)
 		return {};
 
-	int minClusterSize = 4;                                             // shortest MicroPDF417 has 4 rows
-	int margin = tryHarder ? std::min(8, height / 44) : height / 4;     // tallest MicroPDF417 has 44 rows
-	int skip = tryHarder ? 8 : std::max((height - 2 * margin) / 32, 8); // shortest MicroPDF417 symbol is 8 pixels high
+	int minClusterSize = 4;                                         // shortest MicroPDF417 has 4 rows
+	int margin = tryHarder ? std::min(8, height / 44) : height / 4; // tallest MicroPDF417 has 44 rows
+	int minSkip = std::clamp(height / 44 * 2, 2, 8);                // support modSize==1 symbols in isPure situations
+	int skip = tryHarder ? minSkip : std::max((height - 2 * margin) / 32, minSkip);
 
 	PatternRow row;
 	Clusters res;
@@ -297,7 +298,7 @@ static Clusters FindCandidates(const BitMatrix& image, bool tryHarder, bool reve
 #endif
 		(std::tie(next, idx) = FindLRAP(next), next.isValid()) {
 			LRAP p{{next.pixelsInFront(), y}, idx, next.sum()};
-			log(centered(PointF(reversed ? width - 1 - p.x : p.x, reversed ? height - 1 - p.y : p.y)), 1);
+			log(centered(PointF(reversed ? width - 1 - p.x : p.x, reversed ? height - 1 - p.y : p.y)));
 
 			// Try to attach this LRAP to an existing cluster by proximity in x/y; prune stale short
 			// clusters and create a new cluster if no suitable match was found.
@@ -323,12 +324,12 @@ static Clusters FindCandidates(const BitMatrix& image, bool tryHarder, bool reve
 						// with different sizes horizontally next to each other
 						y = std::max(0, y - skip); // the for loop will add `skip` back, so this effectively y - skip + rowHeight
 						skip = rowHeight;
-						printf("decreasing skip to %d at x=%3d, y=%3d, p.width=%d\n", skip, p.x, y, p.width);
+						log_l("decreasing skip to %d at x=%3d, y=%3d, p.width=%d", skip, p.x, y, p.width);
 						break;
 					} else if (rowHeight > 2 * skip
 							   && std::ranges::all_of(res, [&](const Cluster& c) { return p.y - c.back().y > 2 * skip; })) {
 						skip = std::min(8, rowHeight); // reset skip to default when starting a new cluster
-						printf("increasing skip to %d at x=%3d, y=%3d, p.width=%d\n", skip, p.x, y, p.width);
+						log_l("increasing skip to %d at x=%3d, y=%3d, p.width=%d", skip, p.x, y, p.width);
 					}
 				}
 #endif
@@ -377,7 +378,7 @@ static Clusters FindCandidates(const BitMatrix& image, bool tryHarder, bool reve
 #endif
 
 		// remove complete segment if too small, too spread out or contains non-monotonic sequence
-		if (Size(segs) < 3 || std::abs(segs.back().idx - segs.front().idx) > 2 * Size(segs)
+		if (Size(segs) < 3 || std::abs(segs.back().idx - segs.front().idx) > 3 * Size(segs)
 			|| (LRAP_WITH_CW && !std::ranges::is_sorted(segs, {}, &Segment::idx)))
 			return true;
 
@@ -396,11 +397,11 @@ static Clusters FindCandidates(const BitMatrix& image, bool tryHarder, bool reve
 			}
 
 #ifdef PRINT_DEBUG
-	printf("\n# found LRAPs: %d\n", Size(res));
+	log_l("\n# found LRAPs: %d", Size(res));
 	for (const auto& cluster : res) {
 		for (auto lrap : cluster)
-			printf("%d @ %dx%d (width: %d)\n", lrap.idx, lrap.x, lrap.y, lrap.width);
-		printf("\n");
+			log_l("%d @ %4dx%4d (width: %d)", lrap.idx, lrap.x * 5, lrap.y * 5, lrap.width * 5);
+		log_l();
 	}
 #endif
 	return res;
@@ -408,7 +409,7 @@ static Clusters FindCandidates(const BitMatrix& image, bool tryHarder, bool reve
 
 static int DetermineNumCols(BitMatrixModuleCursorF& start, const Cluster& lraps)
 {
-	printf("right: %s, ms: %.1f\n", ToString(start.d).c_str(), start.ms);
+	log_l("right: %s, ms: %.1f", ToString(start.d).c_str(), start.ms);
 	std::array<int, 16> colHist = {}, offsets = {};
 	for (int s = 0; s < 2 && std::ranges::max(colHist) < 3; ++s)
 		for (auto& p : lraps) {
@@ -420,7 +421,7 @@ static int DetermineNumCols(BitMatrixModuleCursorF& start, const Cluster& lraps)
 			if (!pair.first || !SkipCodeword(cur))
 				continue;
 
-			printf("\nLRAP: %2d @ %5.1fx%5.1f ", pair.first, cur.p.x, cur.p.y);
+			log_t("\nLRAP: %2d @ %4.0fx%4.0f %3.0f -> ", pair.first, cur.p.x * 5, cur.p.y * 5, cur.ms * 5);
 
 			auto checkRAP = [&](RAP rap, int colI) {
 				--colI;
@@ -429,7 +430,7 @@ static int DetermineNumCols(BitMatrixModuleCursorF& start, const Cluster& lraps)
 					colHist[colI * 4 + pair.family / 8] += 1;
 					offsets[colI * 4 + pair.family / 8] += pair.offset;
 				}
-				printf("%2d/%2d: %2d %s ", pair.first, pair.second, pair.offset, pair.isValid() ? "<  " : "   ");
+				log_t("%2d/%2d: %2d %s ", pair.first, pair.second, pair.offset, pair.isValid() ? "<  " : "   ");
 				return pair.isValid();
 			};
 
@@ -450,15 +451,16 @@ static int DetermineNumCols(BitMatrixModuleCursorF& start, const Cluster& lraps)
 				}
 			}
 		}
+	log_l();
 
-	printv("\ncolHist: ", "%2d ", "", colHist);
-	printv("\noffsets: ", "%2d ", "\n", offsets);
+	log_r("colHist: ", "%2d ", colHist);
+	log_r("offsets: ", "%2d ", offsets);
 	int nCol = std::ranges::max_element(colHist) - colHist.begin();
 
 	if (colHist[nCol]) {
 		auto offset = double(offsets[nCol]) / colHist[nCol];
 		start.d = bresenhamDirection((10. + 17. * 2) * start.d - 2. * offset * start.right());
-		printf("average offset: %.1f, new right: %s, ms: %.1f\n", offset, ToString(start.d).c_str(), start.ms);
+		log_l("average offset: %.1f, new right: %s, ms: %.1f", offset, ToString(start.d).c_str(), start.ms);
 	}
 
 	return nCol / 4 + 1;
@@ -520,6 +522,10 @@ static const SymbolInfo& DetermineSymbolInfo(const Matrix<Codeword>& cwMat, cons
 	int rotFam = *rotFamMax && *rotFamMax > Reduce(rotFamHist) / 2 ? static_cast<int>(rotFamMax - rotFamHist.begin()) * 8 : -1;
 	// rotFam = -1; // uncomment to test symbol detection without rotation family filtering
 
+	int numCWs = std::ranges::count_if(cwMat, [](const auto& e) { return e.count > 0; });
+	if (numCWs == 0)
+		return SYMBOLS.front();
+
 	std::vector<int> sightsPerRow(cwMat.height(), 0);
 	for (int y = 1; y < cwMat.height(); ++y)
 		for (int x = 0; x < cwMat.width(); ++x)
@@ -527,8 +533,7 @@ static const SymbolInfo& DetermineSymbolInfo(const Matrix<Codeword>& cwMat, cons
 
 	const SymbolInfo* bestSym = SYMBOLS.data();
 	int minError = std::numeric_limits<int>::max();
-	float meanCount = Reduce(cwMat, 0.f, [](float acc, const Codeword& e) { return acc + e.count; })
-					  / std::ranges::count_if(cwMat, [](const auto& e) { return e.count > 0; });
+	float meanCount = Reduce(cwMat, 0.f, [](float acc, const Codeword& e) { return acc + e.count; }) / numCWs;
 
 	for (const auto& s : SYMBOLS) {
 		if (s.nCols != cwMat.width() || (rotFam != -1 && s.rotFam != rotFam))
@@ -540,8 +545,8 @@ static const SymbolInfo& DetermineSymbolInfo(const Matrix<Codeword>& cwMat, cons
 			error += (isOutside ? 1 : -1) * sightsPerRow[y];
 		}
 
-		printf("symbol: %d, %2dx%2d, rotFam: %2d, firstRow: %2d, error: %d\n",
-			   static_cast<int>(&s - SYMBOLS.data()), s.nCols, s.nRows, s.rotFam, s.startRow, error);
+		log_l("symbol: %d, %2dx%2d, rotFam: %2d, firstRow: %2d, error: %d",
+		    static_cast<int>(&s - SYMBOLS.data()), s.nCols, s.nRows, s.rotFam, s.startRow, error);
 
 		if (error < minError) {
 			minError = error;
@@ -565,13 +570,17 @@ static BarcodeData ScanCandidate(const BitMatrix& image, const Cluster& lraps)
 	lineL.evaluate(2, true);
 	lineR.evaluate(2, true);
 	auto down = bresenhamDirection(right(lineL.normal()));
-	printf("down: %s\n", ToString(down).c_str());
+	log_l("down: %s", ToString(down).c_str());
 	BitMatrixModuleCursorF startCur(image, centered(lraps.front()), bresenhamDirection(lineR.normal()),
 									lraps.front().width / (10. + 17. * LRAP_WITH_CW));
 	startCur.step(-1);
+	if (!startCur.isIn()) // no-quiet-zone situation
+		startCur.step(1);
+	// adjust module size taking the angle between x-axis and lineR.normal() into account (tan(alpha)^2)
+	startCur.ms *= 1.0 / (1 + std::min(std::pow(startCur.d.x, 2), std::pow(startCur.d.y, 2)));
 
 	int nCols = DetermineNumCols(startCur, lraps);
-	printf("nCols: %d\n", nCols);
+	log_l("nCols: %d", nCols);
 	if (!nCols)
 		return {};
 
@@ -592,13 +601,15 @@ static BarcodeData ScanCandidate(const BitMatrix& image, const Cluster& lraps)
 	std::array<int, 4> rotFamHist = {};
 	Position pos;
 
-	auto checkRAP = [&](int li, int ri) {
+	auto checkRAP = [&](int li, int ri, int* offset = nullptr) {
 		auto rap = RAPPair(li, ri);
 		if (!rap.isValid())
 			return false;
-		// printf("li: %2d, ri: %2d, ri-li: %2d, fam: %d, offset: %d\n", li, ri, rap.second - rap.first, rap.family, rap.offset);
+		// log_l("li: %2d, ri: %2d, ri-li: %2d, fam: %d, offset: %d", li, ri, rap.second - rap.first, rap.family, rap.offset);
 		rotFamHist.at(rap.family/8)++;
 		failedTries = 0;
+		if (offset)
+			*offset += rap.offset;
 		return true;
 	};
 
@@ -609,8 +620,9 @@ static BarcodeData ScanCandidate(const BitMatrix& image, const Cluster& lraps)
 		auto cur = startCur;
 		log(cur.p);
 
+		log_t("\n%4.0fx%4.0f %2.0f", cur.p.x * 5, cur.p.y * 5, cur.ms * 5);
 		auto li = ReadRAP(cur, RAP::L);
-		// printf("li: %2d @ (%f, %f)\n", li, cur.p.x, cur.p.y);
+		log_t(" -> li: %2d @ %4.0fx%4.0f %2.0f   ", li, cur.p.x * 5, cur.p.y * 5, cur.ms * 5);
 		if (!li)
 			continue;
 		startCur.ms = cur.ms;
@@ -636,11 +648,14 @@ static BarcodeData ScanCandidate(const BitMatrix& image, const Cluster& lraps)
 		}
 		ri = ReadRAP(cur, RAP::R);
 
+		bool validRAP;
+		int rapOffset = 0;
 		if (nCols <= 2) {
-			checkRAP(li, ri);
+			validRAP = checkRAP(li, ri, &rapOffset);
 		} else {
-			checkRAP(li, ci);
-			checkRAP(ci, ri);
+			bool validLeftPair = checkRAP(li, ci, &rapOffset);
+			bool validRightPair = checkRAP(ci, ri, &rapOffset);
+			validRAP = validLeftPair && validRightPair;
 		}
 
 		if (ci || ri || cw[0] || cw[1] || cw[2] || cw[3]) {
@@ -662,9 +677,9 @@ static BarcodeData ScanCandidate(const BitMatrix& image, const Cluster& lraps)
 			return o;
 		};
 
-		printf("%2d/%d -> ", li, RAPCluster(li));
+		log_t("|  -> %2d/%d : ", li, RAPCluster(li));
 		for (int x = 0; x < nCols; ++x) {
-			printf("%3d/%d ", cw[x].codeword, cw[x].cluster);
+			log_t("%3d/%d ", cw[x].codeword, cw[x].cluster);
 			if (cw[x]) {
 				li += rowOffset(cw[x].cluster);
 				if (li < 1 || li > 52)
@@ -680,8 +695,22 @@ static BarcodeData ScanCandidate(const BitMatrix& image, const Cluster& lraps)
 					cell.push_back(cw[x]);
 			}
 		}
-		printf("\n");
+
+		if (validRAP && rapOffset) {
+			auto rowDir = normalized(startCur.d);
+			auto span = dot(cur.p - startCur.p, rowDir) / startCur.ms;
+			auto measuredDir = normalized(rowDir - 2. * rapOffset / span * right(rowDir));
+			auto alignment = dot(measuredDir, rowDir);
+			if (alignment > 0.99 && alignment < 0.9999) {
+				constexpr double alpha = 0.8;
+				rowDir = bresenhamDirection(alpha * rowDir + (1. - alpha) * measuredDir);
+				log_t(" new right: %s (offset %d, span %.1f modules -> %4.0fx%4.0f)", ToString(rowDir).c_str(), rapOffset, span,
+					  cur.p.x * 5, cur.p.y * 5);
+				startCur.setDirection(rowDir);
+			}
+		}
 	}
+	log_l();
 
 	Matrix<Codeword> cwMat(nCols, 53, {});
 	std::ranges::transform(histMat, cwMat.begin(), [](std::vector<Codeword>& hist) {
@@ -698,12 +727,12 @@ static BarcodeData ScanCandidate(const BitMatrix& image, const Cluster& lraps)
 
 #ifdef PRINT_DEBUG
 	for (int y = 0; y < cwMat.height(); ++y) {
-		printf("%2d: ", y);
+		log_t("%2d: ", y);
 		for (int x = 0; x < cwMat.width(); ++x) {
 			auto& e = cwMat(x, y);
-			e.count ? printf("%3d %2d | ", e.codeword, e.count) : printf("       | ");
+			e.count ? log_t("%3d %2d | ", e.codeword, e.count) : log_t("       | ");
 		}
-		printf("\n");
+		log_l();
 	}
 #endif
 
@@ -729,10 +758,10 @@ static BarcodeData ScanCandidate(const BitMatrix& image, const Cluster& lraps)
 
 	// TODO: implement proper handling of ECI Descriptor codeword at the start of the codeword sequence
 	// (see ISO 24728:2006, section 5.2.4.2 ECI Descriptor codeword)
-	DecoderResult decoderResult = Pdf417::DecodeCodewords(codewords, si.nECCs, erasures);
-	printf("size: %dx%d, firstRow: %d, cws: %d, rotFamHist: %d/%d/%d/%d, rotFam: %d, nEECs: %d, erasures: %d, valid: %d\n", si.nCols,
-		   si.nRows, si.startRow, si.nCWs(), rotFamHist[0], rotFamHist[1], rotFamHist[2], rotFamHist[3], si.rotFam, si.nECCs,
-		   Size(erasures), decoderResult.isValid());
+	DecoderResult decoderResult = Pdf417::DecodeCodewords(codewords, si.nECCs, erasures, true);
+	log_l("size: %dx%d, firstRow: %d, cws: %d, rotFamHist: %d/%d/%d/%d, rotFam: %d, nEECs: %d, erasures: %d, valid: %d", si.nCols,
+		  si.nRows, si.startRow, si.nCWs(), rotFamHist[0], rotFamHist[1], rotFamHist[2], rotFamHist[3], si.rotFam, si.nECCs,
+		  Size(erasures), decoderResult.isValid());
 
 	// Extrapolate the symbol corners from a perspective transform created from detected codeword positions near the corners of the symbol.
 	auto closestCorner = [&](PointI corner, PointI dir) -> PointI {

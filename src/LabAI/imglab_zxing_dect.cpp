@@ -44,6 +44,7 @@ imglab_zxi_grpcode_doit (
         param.setTryRotate(!!options->tryRotate);
         param.setTryInvert(!!options->tryInvert);
         param.setTryDownscale(!!options->tryDownscale);
+        param.setTryDenoise(!!options->tryDenoise);
         param.setIsPure(!!options->isPure);
         param.setValidateOptionalChecksum(!!options->validateOptionalChecksum);
         param.setReturnErrors(!!options->returnErrors);

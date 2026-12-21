@@ -34,7 +34,7 @@ Barcode::Barcode(Data&& data) : d(std::make_shared<Data>(std::move(data))) {}
 
 bool Barcode::isValid() const
 {
-	return d->isValid();
+	return d && d->isValid();
 }
 
 const Error& Barcode::error() const
@@ -50,6 +50,11 @@ BarcodeFormat Barcode::format() const
 const Position& Barcode::position() const
 {
 	return d->position;
+}
+
+int Barcode::rotation() const
+{
+	return d->rotation();
 }
 
 const std::vector<uint8_t>& Barcode::bytes() const
@@ -84,7 +89,7 @@ bool Barcode::hasECI() const
 
 int Barcode::orientation() const
 {
-	return narrow_cast<int>(std::lround(d->position.orientation() * 180 / std::numbers::pi));
+	return rotation();
 }
 
 bool Barcode::isMirrored() const
@@ -145,19 +150,44 @@ zint_symbol* Barcode::zint() const
 
 std::string Barcode::extra(std::string_view key) const
 {
-	if (key == "ALL") {
+	if (IsEqualIgnoreCase(key, "ALL")) {
 		if (format() == BarcodeFormat::None)
 			return {};
-		auto res =
-			StrCat("{", JsonProp("Text", text(TextMode::Plain)), JsonProp("HRI", text(TextMode::HRI)),
-				   JsonProp("TextECI", text(TextMode::ECI)), JsonProp("Bytes", text(TextMode::Hex)),
-				   JsonProp("Identifier", symbologyIdentifier()), JsonProp("Format", Name(format())),
-				   JsonProp("Symbology", Name(Symbology(format()))), JsonProp("ContentType", isValid() ? ToString(contentType()) : ""),
-				   JsonProp("Position", ToString(position())), JsonProp("HasECI", hasECI()), JsonProp("IsMirrored", isMirrored()),
-				   JsonProp("IsInverted", isInverted()), d->extra, JsonProp("Error", ToString(error())));
+		auto res = StrCat(
+			"{", JsonProp("Text", text(TextMode::Plain)), JsonProp("HRI", text(TextMode::HRI)),
+			JsonProp("TextECI", text(TextMode::ECI)), JsonProp("Bytes", text(TextMode::Hex)),
+			JsonProp("Identifier", symbologyIdentifier()), JsonProp("Format", Name(format())),
+			JsonProp("Symbology", Name(Symbology(format()))), JsonProp("ContentType", isValid() ? ToString(contentType()) : ""),
+			JsonProp("Position", ToString(position())), JsonProp("Rotation", rotation()), JsonProp("HasECI", hasECI()),
+			JsonProp("IsMirrored", isMirrored()), JsonProp("IsInverted", isInverted()), JsonProp("ReaderInit", readerInit()),
+			JsonProp("IsPartOfSequence", isPartOfSequence()), JsonProp("SequenceSize", sequenceSize(), -1),
+			JsonProp("SequenceIndex", sequenceIndex(), -1), JsonProp("SequenceId", sequenceId()),
+			JsonProp("IsLastInSequence", isLastInSequence()), d->extra, JsonProp("Error", ToString(error())));
 		res.back() = '}';
 		return res;
 	}
+
+	// clang-format off
+	if (IsEqualIgnoreCase(key, "TextPlain"))        return text(TextMode::Plain);
+	if (IsEqualIgnoreCase(key, "TextHRI"))          return text(TextMode::HRI);
+	if (IsEqualIgnoreCase(key, "TextECI"))          return text(TextMode::ECI);
+	if (IsEqualIgnoreCase(key, "TextEscaped"))      return text(TextMode::Escaped);
+	if (IsEqualIgnoreCase(key, "TextHex"))          return text(TextMode::Hex);
+	if (IsEqualIgnoreCase(key, "Format"))           return ToString(format());
+	if (IsEqualIgnoreCase(key, "ContentType"))      return ToString(contentType());
+	if (IsEqualIgnoreCase(key, "Position"))         return ToString(position());
+	if (IsEqualIgnoreCase(key, "Rotation"))         return std::to_string(rotation());
+	if (IsEqualIgnoreCase(key, "HasECI"))           return hasECI() ? "true" : "false";
+	if (IsEqualIgnoreCase(key, "Identifier"))       return symbologyIdentifier();
+	if (IsEqualIgnoreCase(key, "IsMirrored"))       return isMirrored() ? "true" : "false";
+	if (IsEqualIgnoreCase(key, "IsInverted"))       return isInverted() ? "true" : "false";
+	if (IsEqualIgnoreCase(key, "IsPartOfSequence")) return isPartOfSequence() ? "true" : "false";
+	if (IsEqualIgnoreCase(key, "IsLastInSequence")) return isLastInSequence() ? "true" : "false";
+	if (IsEqualIgnoreCase(key, "SequenceId"))       return sequenceId();
+	if (IsEqualIgnoreCase(key, "SequenceIndex"))    return std::to_string(sequenceIndex());
+	if (IsEqualIgnoreCase(key, "SequenceSize"))     return std::to_string(sequenceSize());
+	// clang-format on
+
 	return d->extra.empty() ? ""
 		   : key.empty()    ? StrCat("{", std::string_view(d->extra).substr(0, d->extra.size() - 1), "}") // remove trailing ','
 							: JsonGet<std::string>(d->extra, key).value_or(""); // make sure JsonUnescape() is called
@@ -183,11 +213,15 @@ bool BarcodeData::operator==(const BarcodeData& o) const
 		return IsInside(Center(o.position), position);
 	}
 
-	if (content.bytes != o.content.bytes || error != o.error || orientation() != o.orientation())
+	if (content.bytes != o.content.bytes || error != o.error || rotation() != o.rotation())
 		return false;
 
 	if (lineCount > 1 && o.lineCount > 1)
 		return HaveIntersectingBoundingBoxes(o.position, position);
+
+	// Created linear barcodes have no line count. If only one is created they are not equal. TODO: debatable.
+	if (lineCount == 0 || o.lineCount == 0)
+		return lineCount == 0 && o.lineCount == 0;
 
 	// the following code is only meant for this or other lineCount == 1
 	assert(lineCount == 1 || o.lineCount == 1);
@@ -219,17 +253,21 @@ Barcode MergeStructuredAppendSequence(const Barcodes& barcodes)
 	std::list<Barcode> allBarcodes(barcodes.begin(), barcodes.end());
 	allBarcodes.sort([](const Barcode& r1, const Barcode& r2) { return r1.sequenceIndex() < r2.sequenceIndex(); });
 
-	Barcode res = allBarcodes.front();
-	for (auto i = std::next(allBarcodes.begin()); i != allBarcodes.end(); ++i)
-		res.d->content.append(i->d->content);
+	const BarcodeData* bd = allBarcodes.front().d.get();
+	Barcode res(BarcodeData{.format = bd->format, .sai = bd->sai});
+	res.d->sai.index = -1; // mark as merged sequence
+	res.d->content.symbology = bd->content.symbology;
+	for (const auto& barcode : allBarcodes)
+		res.d->content.append(barcode.d->content);
 
-	res.d->position = {};
-	res.d->sai.index = -1;
-
-	if (allBarcodes.back().sequenceSize() != Size(allBarcodes) ||
-		!std::all_of(allBarcodes.begin(), allBarcodes.end(),
-					 [&](Barcode& it) { return it.sequenceId() == allBarcodes.front().sequenceId(); }))
-		res.d->error = FormatError("sequenceIDs not matching during structured append sequence merging");
+	if (allBarcodes.back().sequenceSize() != Size(allBarcodes))
+		res.d->error = FormatError("Incomplete sequence during structured append sequence merging");
+	else if (!std::all_of(allBarcodes.begin(), allBarcodes.end(),
+						  [&](Barcode& it) { return it.format() == allBarcodes.front().format(); }))
+		res.d->error = FormatError("Format not matching during structured append sequence merging");
+	else if (!std::all_of(allBarcodes.begin(), allBarcodes.end(),
+						  [&](Barcode& it) { return it.sequenceId() == allBarcodes.front().sequenceId(); }))
+		res.d->error = FormatError("SequenceIDs not matching during structured append sequence merging");
 
 	return res;
 }
@@ -239,7 +277,7 @@ Barcodes MergeStructuredAppendSequences(const Barcodes& barcodes)
 	std::map<std::string, Barcodes> sas;
 	for (auto& barcode : barcodes) {
 		if (barcode.isPartOfSequence())
-			sas[barcode.sequenceId()].push_back(barcode);
+			sas[StrCat(EnumName(barcode.format()), barcode.sequenceId())].push_back(barcode);
 	}
 
 	Barcodes res;

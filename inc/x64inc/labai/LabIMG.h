@@ -427,6 +427,7 @@ typedef struct  /* ZXing::ReaderOptions */
     bool_t  tryRotate;
     bool_t  tryInvert;
     bool_t  tryDownscale;
+    bool_t  tryDenoise;
     bool_t  isPure;
     bool_t  validateOptionalChecksum;
     bool_t  returnErrors;

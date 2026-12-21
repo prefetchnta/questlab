@@ -23,6 +23,11 @@
 extern "C" struct zint_symbol;
 #endif
 
+#ifdef ZXING_C_API
+namespace ZXing { class Barcode; }
+extern "C" const ZXing::Barcode* ZXing_Barcodes_at(const std::vector<ZXing::Barcode>*, int);
+#endif
+
 namespace ZXing {
 
 class CreatorOptions;
@@ -74,6 +79,9 @@ class Barcode
 	friend Barcode CreateBarcode(const void*, int, int, const CreatorOptions&);
 	friend Image WriteBarcodeToImage(const Barcode&, const WriterOptions&);
 	friend std::string WriteBarcodeToSVG(const Barcode&, const WriterOptions&);
+#ifdef ZXING_C_API
+	friend const ZXing::Barcode* ::ZXing_Barcodes_at(const std::vector<ZXing::Barcode>*, int);
+#endif
 
 public:
 	Barcode();
@@ -113,8 +121,8 @@ public:
 	/// bottomLeft).
 	const Position& position() const;
 
-	/// Returns the orientation of the barcode in degrees, see also Position::orientation()
-	int orientation() const;
+	/// Returns the rotation of the barcode in degrees.
+	int rotation() const;
 
 	/// Returns whether the symbol is mirrored (currently only supported by QRCode and DataMatrix).
 	bool isMirrored() const;
@@ -162,6 +170,9 @@ public:
 	std::string extra(std::string_view key = "") const;
 
 	/// @cond DEPRECATED
+	/// Returns the rotation of the barcode in degrees
+	[[deprecated("Use rotation() instead")]] int orientation() const; // deprecated in v3.2
+
 	/// Returns the error correction level of the symbol (empty string if not applicable).
 	// [[deprecated ("use extra(BarcodeExtra::ECLevel) instead")]]
 	std::string ecLevel() const { return extra(BarcodeExtra::ECLevel); }
