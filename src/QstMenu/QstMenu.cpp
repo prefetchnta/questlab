@@ -507,6 +507,55 @@ qst_mnu_ldr_file (
     return (TRUE);
 }
 
+/*
+---------------------------------------
+    加载一个内存文件
+---------------------------------------
+*/
+static bool_t
+qst_mnu_ldr_smem (
+  __CR_IN__ void_t*     parm,
+  __CR_IN__ uint_t      argc,
+  __CR_IN__ ansi_t**    argv
+    )
+{
+    leng_t  size;
+    void_t* data;
+
+    /* 参数解析 <共享名> <文件大小> <文件名> [头偏移] [尾偏移] [编码] [备注] */
+    if (argc < 4)
+        return (FALSE);
+
+    /* 获取整个共享文件 */
+    size = str2intx32A(argv[2]);
+    data = share_file_get(argv[1], size);
+    if (data == NULL)
+        return (FALSE);
+
+    ansi_t* path;
+    ansi_t* name = argv[3];
+
+    /* 内存文件保存到临时目录 */
+    while (*name != NIL) {
+        if (is_slashA(*name))
+            *name = CR_AC('$');
+        name++;
+    }
+    path = str_fmtA(QST_PATH_OUTPUT "%s", argv[3]);
+    if (path != NULL)
+    {
+        ansi_t* callp[2];
+
+        callp[0] = "ldr:file";
+        callp[1] = path;
+        if (file_saveA(path, data, size))
+            qst_mnu_ldr_file(parm, 2, callp);
+        mem_free(path);
+    }
+    mem_free(data);
+    return (TRUE);
+}
+
 /*****************************************************************************/
 /*                               命令行功能表                                */
 /*****************************************************************************/
@@ -521,6 +570,7 @@ static const sQST_CMD   s_cmdz[] =
 
     /***** 公用加载命令 *****/
     { "ldr:file", qst_mnu_ldr_file },
+    { "ldr:smem", qst_mnu_ldr_smem },
 
     /***** 私有命令映射 *****/
     { "qmnu:app:exit", qst_mnu_app_exit },
