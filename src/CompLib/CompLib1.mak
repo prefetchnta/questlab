@@ -94,7 +94,7 @@ SRC_LIST=.$(L)CompLib.$(P) \
          /Tp .$(L)density$(L)structure$(L)header.$(C)
 
 build_all:
-    $(CC) $(CFLAGS) /D "_CR_BUILD_DLL_" /I. $(SRC_LIST)
+    $(CC) $(CFLAGS) /D "_CR_BUILD_DLL_" /I. /wd4090 $(SRC_LIST)
     $(LD) $(LFLAGS) /DLL $(OBJ_LIST)
     $(MT) $(MFLAGS)
     move $(BIN_NAME) ..$(L)..$(L)bin$(L)
